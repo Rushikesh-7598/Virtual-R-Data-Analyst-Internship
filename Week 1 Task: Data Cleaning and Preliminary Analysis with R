@@ -1,0 +1,609 @@
+# ============================================================
+# WEEK 1 TASK
+# Data Cleaning and Preliminary Analysis with R
+# Dataset: Titanic Passenger Dataset
+# ============================================================
+
+# ------------------------------------------------------------
+# 1. Install Packages
+# ------------------------------------------------------------
+
+# Run this only once if packages are not installed
+# install.packages(c("tidyverse", "janitor", "caret", "skimr"))
+
+library(tidyverse)
+library(janitor)
+library(caret)
+library(skimr)
+
+# ------------------------------------------------------------
+# 2. Load Dataset
+# ------------------------------------------------------------
+
+# Put train.csv inside the "data" folder
+titanic <- read_csv("data/train.csv")
+
+# Clean column names
+titanic <- clean_names(titanic)
+
+# ------------------------------------------------------------
+# 3. Initial Dataset Inspection
+# ------------------------------------------------------------
+
+# Dataset dimensions
+dim(titanic)
+
+# Dataset structure
+str(titanic)
+
+# Summary statistics
+summary(titanic)
+
+# Detailed overview
+skim(titanic)
+
+# ------------------------------------------------------------
+# 4. Check Missing Values
+# ------------------------------------------------------------
+
+missing_values <- colSums(is.na(titanic))
+
+print(missing_values)
+
+# Display only columns containing missing values
+missing_values[missing_values > 0]
+
+# ------------------------------------------------------------
+# 5. Visualize Missing Values
+# ------------------------------------------------------------
+
+missing_df <- data.frame(
+  Variable = names(missing_values),
+  Missing = as.numeric(missing_values)
+)
+
+ggplot(missing_df, aes(x = reorder(Variable, Missing), y = Missing)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Missing Values Before Cleaning",
+    x = "Variable",
+    y = "Number of Missing Values"
+  ) +
+  theme_minimal()
+
+ggsave(
+  "figures/missing_values.png",
+  width = 8,
+  height = 5
+)
+
+# ------------------------------------------------------------
+# 6. Handle Missing Values
+# ------------------------------------------------------------
+
+# Age:
+# Replace missing values with median age
+median_age <- median(titanic$age, na.rm = TRUE)
+
+titanic <- titanic %>%
+  mutate(
+    age = if_else(
+      is.na(age),
+      median_age,
+      age
+    )
+  )
+
+# Cabin:
+# Instead of deleting 687 rows, create a cabin availability
+# feature.
+titanic <- titanic %>%
+  mutate(
+    has_cabin = if_else(
+      is.na(cabin),
+      "No",
+      "Yes"
+    )
+  )
+
+# Embarked:
+# Replace missing values with the mode
+mode_embarked <- names(
+  sort(
+    table(titanic$embarked),
+    decreasing = TRUE
+  )
+)[1]
+
+titanic <- titanic %>%
+  mutate(
+    embarked = if_else(
+      is.na(embarked),
+      mode_embarked,
+      embarked
+    )
+  )
+
+# Check missing values again
+colSums(is.na(titanic))
+
+# ------------------------------------------------------------
+# 7. Duplicate Check
+# ------------------------------------------------------------
+
+duplicate_rows <- sum(duplicated(titanic))
+
+print(
+  paste(
+    "Number of duplicate rows:",
+    duplicate_rows
+  )
+)
+
+# Check PassengerId uniqueness
+unique_passengers <- n_distinct(titanic$passenger_id)
+
+print(
+  paste(
+    "Unique passenger IDs:",
+    unique_passengers
+  )
+)
+
+# ------------------------------------------------------------
+# 8. Outlier Detection
+# ------------------------------------------------------------
+
+# Function to detect IQR-based outliers
+flag_outliers <- function(x) {
+
+  Q1 <- quantile(
+    x,
+    0.25,
+    na.rm = TRUE
+  )
+
+  Q3 <- quantile(
+    x,
+    0.75,
+    na.rm = TRUE
+  )
+
+  IQR_value <- Q3 - Q1
+
+  lower_limit <- Q1 - 1.5 * IQR_value
+  upper_limit <- Q3 + 1.5 * IQR_value
+
+  return(
+    x < lower_limit |
+    x > upper_limit
+  )
+}
+
+# Age outliers
+titanic$age_outlier <- flag_outliers(
+  titanic$age
+)
+
+# Fare outliers
+titanic$fare_outlier <- flag_outliers(
+  titanic$fare
+)
+
+# Count outliers
+table(titanic$age_outlier)
+
+table(titanic$fare_outlier)
+
+# ------------------------------------------------------------
+# 9. Fare Outlier Visualization
+# ------------------------------------------------------------
+
+ggplot(
+  titanic,
+  aes(y = fare)
+) +
+  geom_boxplot() +
+  labs(
+    title = "Fare Outlier Detection",
+    y = "Fare"
+  ) +
+  theme_minimal()
+
+ggsave(
+  "figures/fare_boxplot.png",
+  width = 7,
+  height = 5
+)
+
+# ------------------------------------------------------------
+# 10. Winsorization
+# ------------------------------------------------------------
+
+winsorize <- function(x) {
+
+  Q1 <- quantile(
+    x,
+    0.25,
+    na.rm = TRUE
+  )
+
+  Q3 <- quantile(
+    x,
+    0.75,
+    na.rm = TRUE
+  )
+
+  IQR_value <- Q3 - Q1
+
+  lower_limit <- Q1 - 1.5 * IQR_value
+  upper_limit <- Q3 + 1.5 * IQR_value
+
+  x <- pmax(
+    x,
+    lower_limit
+  )
+
+  x <- pmin(
+    x,
+    upper_limit
+  )
+
+  return(x)
+}
+
+titanic <- titanic %>%
+  mutate(
+    fare_clean = winsorize(fare)
+  )
+
+# ------------------------------------------------------------
+# 11. Categorical Variable Encoding
+# ------------------------------------------------------------
+
+titanic <- titanic %>%
+  mutate(
+
+    survived = factor(
+      survived,
+      levels = c(0, 1),
+      labels = c("No", "Yes")
+    ),
+
+    pclass = factor(pclass),
+
+    sex = factor(sex),
+
+    embarked = factor(embarked),
+
+    has_cabin = factor(has_cabin)
+  )
+
+# Check categorical variables
+str(
+  titanic[
+    c(
+      "survived",
+      "pclass",
+      "sex",
+      "embarked",
+      "has_cabin"
+    )
+  ]
+)
+
+# ------------------------------------------------------------
+# 12. Feature Engineering
+# ------------------------------------------------------------
+
+titanic <- titanic %>%
+  mutate(
+
+    family_size =
+      sib_sp +
+      parch +
+      1,
+
+    is_alone =
+      if_else(
+        family_size == 1,
+        "Yes",
+        "No"
+      ),
+
+    is_alone = factor(is_alone)
+  )
+
+# ------------------------------------------------------------
+# 13. Numerical Normalization
+# ------------------------------------------------------------
+
+numeric_data <- titanic %>%
+  select(
+    age,
+    sib_sp,
+    parch,
+    family_size,
+    fare_clean
+  )
+
+# Center and scale
+preprocess_model <- preProcess(
+  numeric_data,
+  method = c(
+    "center",
+    "scale"
+  )
+)
+
+numeric_scaled <- predict(
+  preprocess_model,
+  numeric_data
+)
+
+# Check normalized data
+summary(numeric_scaled)
+
+# ------------------------------------------------------------
+# 14. Descriptive Statistics
+# ------------------------------------------------------------
+
+summary(
+  titanic[
+    c(
+      "age",
+      "sib_sp",
+      "parch",
+      "fare"
+    )
+  ]
+)
+
+# ------------------------------------------------------------
+# 15. Survival by Passenger Class
+# ------------------------------------------------------------
+
+class_summary <- titanic %>%
+
+  group_by(pclass) %>%
+
+  summarise(
+
+    passengers = n(),
+
+    survivors =
+      sum(survived == "Yes"),
+
+    survival_rate =
+      mean(survived == "Yes"),
+
+    median_age =
+      median(age),
+
+    median_fare =
+      median(fare_clean)
+  )
+
+print(class_summary)
+
+# ------------------------------------------------------------
+# 16. Survival Visualization
+# ------------------------------------------------------------
+
+ggplot(
+  titanic,
+  aes(
+    x = pclass,
+    fill = survived
+  )
+) +
+
+  geom_bar(
+    position = "dodge"
+  ) +
+
+  labs(
+    title =
+      "Survival Counts by Passenger Class",
+
+    x =
+      "Passenger Class",
+
+    y =
+      "Passenger Count",
+
+    fill =
+      "Survived"
+  ) +
+
+  theme_minimal()
+
+ggsave(
+  "figures/survival_by_class.png",
+  width = 8,
+  height = 5
+)
+
+# ------------------------------------------------------------
+# 17. Survival by Sex
+# ------------------------------------------------------------
+
+sex_summary <- titanic %>%
+
+  count(
+    sex,
+    survived
+  ) %>%
+
+  group_by(sex) %>%
+
+  mutate(
+    survival_rate =
+      n / sum(n)
+  )
+
+print(sex_summary)
+
+# ------------------------------------------------------------
+# 18. Survival Proportion by Sex
+# ------------------------------------------------------------
+
+ggplot(
+  titanic,
+  aes(
+    x = sex,
+    fill = survived
+  )
+) +
+
+  geom_bar(
+    position = "fill"
+  ) +
+
+  scale_y_continuous(
+    labels = scales::percent
+  ) +
+
+  labs(
+    title =
+      "Survival Proportion by Sex",
+
+    x =
+      "Sex",
+
+    y =
+      "Survival Proportion",
+
+    fill =
+      "Survived"
+  ) +
+
+  theme_minimal()
+
+ggsave(
+  "figures/survival_by_sex.png",
+  width = 8,
+  height = 5
+)
+
+# ------------------------------------------------------------
+# 19. Correlation Analysis
+# ------------------------------------------------------------
+
+correlation_data <- titanic %>%
+
+  transmute(
+
+    survived =
+      as.numeric(
+        survived == "Yes"
+      ),
+
+    age,
+
+    sib_sp,
+
+    parch,
+
+    fare =
+      fare_clean
+  )
+
+correlation_matrix <- cor(
+  correlation_data,
+  use = "complete.obs"
+)
+
+print(
+  round(
+    correlation_matrix,
+    2
+  )
+)
+
+# ------------------------------------------------------------
+# 20. Final Clean Dataset
+# ------------------------------------------------------------
+
+clean_titanic <- titanic %>%
+
+  select(
+
+    survived,
+
+    pclass,
+
+    sex,
+
+    age,
+
+    sib_sp,
+
+    parch,
+
+    family_size,
+
+    is_alone,
+
+    fare_clean,
+
+    embarked,
+
+    has_cabin
+  )
+
+# Check final structure
+str(clean_titanic)
+
+# Check final missing values
+colSums(
+  is.na(clean_titanic)
+)
+
+# ------------------------------------------------------------
+# 21. Save Clean Dataset
+# ------------------------------------------------------------
+
+write_csv(
+  clean_titanic,
+  "output/titanic_clean.csv"
+)
+
+# ------------------------------------------------------------
+# 22. Final Summary
+# ------------------------------------------------------------
+
+cat("\n====================================\n")
+cat("WEEK 1 ANALYSIS COMPLETED\n")
+cat("====================================\n")
+
+cat(
+  "Original rows:",
+  nrow(titanic),
+  "\n"
+)
+
+cat(
+  "Final rows:",
+  nrow(clean_titanic),
+  "\n"
+)
+
+cat(
+  "Final columns:",
+  ncol(clean_titanic),
+  "\n"
+)
+
+cat(
+  "Missing values remaining:",
+  sum(
+    is.na(clean_titanic)
+  ),
+  "\n"
+)
+
+cat(
+  "====================================\n"
+)
